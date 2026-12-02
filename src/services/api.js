@@ -49,6 +49,69 @@ export const deleteDocument = (id) =>
 export const askChat = (question, conversationId) =>
     api.post('/chat/ask', { question, conversationId })
 
+// Versión por streaming (SSE sobre POST). axios no expone el stream en el navegador, así
+// que se usa fetch y se parsean los eventos a mano. Llama a onChunk con cada fragmento a
+// medida que llega y devuelve la respuesta completa.
+// Los errores previos al stream (400, 403, ...) se lanzan con la misma forma que los de
+// axios (err.response.status / err.response.data) para que getErrorMessage y el reintento
+// ante 403 funcionen igual.
+export async function askChatStream(question, conversationId, onChunk) {
+    const token = localStorage.getItem('token')
+    const res = await fetch(`${import.meta.env.VITE_API_URL}/chat/ask/stream`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            // application/json además de text/event-stream: si el backend responde un error,
+            // lo manda como JSON (GlobalExceptionHandler) y tiene que ser aceptable.
+            Accept: 'text/event-stream, application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ question, conversationId }),
+    })
+
+    if (!res.ok) {
+        if (res.status === 401) {
+            localStorage.removeItem('token')
+            window.location.href = '/login'
+        }
+        let data = null
+        try { data = await res.json() } catch { /* cuerpo vacío o no JSON */ }
+        const err = new Error(data?.error || `Error ${res.status}`)
+        err.response = { status: res.status, data }
+        throw err
+    }
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let full = ''
+
+    // Spring escribe cada fragmento como "data:<texto>" (sin espacio tras los dos puntos) y
+    // parte en varias líneas "data:" los fragmentos que traen saltos de línea. Por eso no se
+    // recorta el espacio inicial (sería parte del texto) y las líneas se unen con "\n".
+    const handleEvent = (raw) => {
+        const dataLines = raw.split(/\r?\n/).filter((l) => l.startsWith('data:')).map((l) => l.slice(5))
+        if (dataLines.length === 0) return
+        const chunk = dataLines.join('\n')
+        full += chunk
+        onChunk(chunk)
+    }
+
+    for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        let sep
+        while ((sep = /\r?\n\r?\n/.exec(buffer)) !== null) {
+            handleEvent(buffer.slice(0, sep.index))
+            buffer = buffer.slice(sep.index + sep[0].length)
+        }
+    }
+    buffer += decoder.decode()
+    if (buffer.trim()) handleEvent(buffer)
+    return full
+}
+
 // --- Conversaciones ---
 // El backend asigna el usuario desde el token; devuelve la conversación creada (con id).
 export const createConversation = (title) =>

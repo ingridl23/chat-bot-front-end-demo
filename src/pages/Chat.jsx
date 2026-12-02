@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import Layout from '../components/Layout'
-import { askChat, closeConversation, createConversation, getActiveAISettings, getErrorMessage } from '../services/api'
+import { askChatStream, closeConversation, createConversation, getActiveAISettings, getErrorMessage } from '../services/api'
 import { IconSend } from '../components/icons'
 import { useAuth } from '../context/AuthContext'
 import { splitPrompt } from '../utils/systemPrompt'
@@ -19,6 +19,9 @@ export default function Chat() {
   const [history, setHistory] = useState([])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
+  // Los puntitos de "escribiendo" se muestran solo hasta que llega el primer fragmento;
+  // después la respuesta se ve crecer en su propio mensaje.
+  const [waitingFirstChunk, setWaitingFirstChunk] = useState(false)
   const bottomRef = useRef()
 
   // Saludo configurado por el admin (o area-admin) para la organización/área del usuario
@@ -50,9 +53,12 @@ export default function Chat() {
     localStorage.setItem(storageKey, JSON.stringify(history))
   }, [history, storageKey])
 
+  // Con streaming el último mensaje crece sin que cambie la cantidad: también se sigue el
+  // largo de su texto para mantener la vista abajo mientras llega la respuesta.
+  const lastTextLength = messages[messages.length - 1]?.text?.length ?? 0
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages.length])
+  }, [messages.length, lastTextLength])
 
   // El backend exige un conversationId propio del usuario en cada pregunta. Se crea una
   // conversación la primera vez que se pregunta y su id se guarda por usuario; "Limpiar
@@ -86,29 +92,51 @@ export default function Chat() {
     setHistory((prev) => [...prev, { role: 'user', text: question }])
     setInput('')
     setLoading(true)
+    setWaitingFirstChunk(true)
+
+    // La respuesta llega por partes (/chat/ask/stream): el primer fragmento crea el mensaje
+    // del bot y los siguientes se van sumando al último. Los updaters de setHistory son puros
+    // (StrictMode los ejecuta dos veces); el estado "ya empezó" vive afuera, en started.
+    let started = false
+    const onChunk = (chunk) => {
+      if (!started) {
+        started = true
+        setWaitingFirstChunk(false)
+        setHistory((prev) => [...prev, { role: 'bot', text: chunk }])
+      } else {
+        setHistory((prev) => {
+          const copy = prev.slice()
+          const last = copy[copy.length - 1]
+          copy[copy.length - 1] = { ...last, text: last.text + chunk }
+          return copy
+        })
+      }
+    }
 
     try {
       let conversationId = await ensureConversation(question)
-      let response
       try {
-        response = await askChat(question, conversationId)
+        await askChatStream(question, conversationId, onChunk)
       } catch (err) {
-        // 403 = la conversación guardada ya no existe o no es de este usuario (p. ej. se
-        // reinició la base): se descarta, se crea una nueva y se reintenta una sola vez.
-        if (err?.response?.status !== 403) throw err
+        // 403 antes de empezar = la conversación guardada ya no existe o no es de este
+        // usuario (p. ej. se reinició la base): se descarta, se crea una nueva y se
+        // reintenta una sola vez.
+        if (started || err?.response?.status !== 403) throw err
         localStorage.removeItem(conversationKey)
         conversationId = await ensureConversation(question)
-        response = await askChat(question, conversationId)
+        await askChatStream(question, conversationId, onChunk)
       }
-      const { data } = response
-      setHistory((prev) => [...prev, { role: 'bot', text: data.answer, sources: data.sources }])
+      if (!started) {
+        setHistory((prev) => [...prev, { role: 'bot', text: 'No se recibió respuesta. Intentá de nuevo.' }])
+      }
     } catch (err) {
-      setHistory((prev) => [
-        ...prev,
-        { role: 'bot', text: `Ocurrió un error (${getErrorMessage(err)}). Intentá de nuevo.` },
-      ])
+      const text = started
+        ? 'La respuesta se interrumpió. Intentá de nuevo.'
+        : `Ocurrió un error (${getErrorMessage(err)}). Intentá de nuevo.`
+      setHistory((prev) => [...prev, { role: 'bot', text }])
     } finally {
       setLoading(false)
+      setWaitingFirstChunk(false)
     }
   }
 
@@ -181,7 +209,7 @@ export default function Chat() {
             )
           })}
 
-          {loading && (
+          {waitingFirstChunk && (
             <div className="flex gap-2.5 items-center">
               <Avatar />
               <div
