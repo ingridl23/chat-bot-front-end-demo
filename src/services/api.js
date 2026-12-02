@@ -54,6 +54,10 @@ export const askChat = (question, conversationId) =>
 export const createConversation = (title) =>
     api.post('/conversation', { title, status: true })
 
+// Cierra la conversación; el backend además borra lo que el modelo recordaba de ella.
+export const closeConversation = (id) =>
+    api.patch(`/conversation/close/${id}`)
+
 // --- Usuario logueado ---
 export const getCurrentUser = () =>
     api.get('/users/me')

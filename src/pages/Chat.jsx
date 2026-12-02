@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import Layout from '../components/Layout'
-import { askChat, createConversation, getActiveAISettings, getErrorMessage } from '../services/api'
+import { askChat, closeConversation, createConversation, getActiveAISettings, getErrorMessage } from '../services/api'
 import { IconSend } from '../components/icons'
 import { useAuth } from '../context/AuthContext'
 import { splitPrompt } from '../utils/systemPrompt'
@@ -68,6 +68,11 @@ export default function Chat() {
   }
 
   const clearChat = () => {
+    // La memoria del modelo es por conversación: al descartar la actual, la próxima pregunta
+    // arranca sin historial. Además se cierra en el backend para liberar esa memoria; si
+    // falla (p. ej. ya no existe) no importa, igual no se vuelve a usar.
+    const current = Number(localStorage.getItem(conversationKey))
+    if (current) closeConversation(current).catch(() => {})
     setHistory([])
     localStorage.removeItem(storageKey)
     localStorage.removeItem(conversationKey)
