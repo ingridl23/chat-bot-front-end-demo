@@ -773,8 +773,9 @@ function EditUserModal({ member, areas, onClose, onSaved }) {
     email: member.email || '',
     enabled: member.enabled ?? true,
     areaId: String(member.areaId ?? member.area?.id ?? ''),
-    roleId: '',
   })
+  // null = el usuario todavía no tocó los roles: se usan los que el miembro ya tiene.
+  const [roleIds, setRoleIds] = useState(null)
   const [error, setError] = useState('')
 
   const { data: rolesData, isError: rolesError } = useQuery({
@@ -787,19 +788,21 @@ function EditUserModal({ member, areas, onClose, onSaved }) {
   })
   const roles = Array.isArray(rolesData) ? rolesData : []
 
-  // El rol del miembro puede venir como objeto ({id, name}) o como string suelto
-  // (ver nota en createUser/CreateUserModal); si es string, hay que resolver el id
-  // buscándolo por nombre una vez que la lista de roles termine de cargar.
-  useEffect(() => {
-    if (form.roleId || roles.length === 0) return
-    const firstRole = (member.roles || [])[0]
-    if (!firstRole) return
-    const matchId = typeof firstRole === 'object'
-      ? firstRole.id
-      : roles.find((r) => r.name?.toLowerCase() === String(firstRole).toLowerCase())?.id
-    if (matchId != null) setForm((f) => ({ ...f, roleId: String(matchId) }))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [roles])
+  // Roles actuales del miembro, resueltos a ids. Pueden venir como objeto ({id, name}) o
+  // como string con el nombre (formato de UserResponse); TODOS se conservan, porque el
+  // backend reemplaza el conjunto completo de roles con lo que recibe en rolesId.
+  const memberRoles = member.roles || []
+  const memberRoleIds = roles
+    .filter((r) => memberRoles.some((mr) => (typeof mr === 'object'
+      ? mr.id === r.id
+      : String(mr).toLowerCase() === r.name?.toLowerCase())))
+    .map((r) => String(r.id))
+  const selectedRoleIds = roleIds ?? memberRoleIds
+
+  const toggleRole = (id) => {
+    const base = roleIds ?? memberRoleIds
+    setRoleIds(base.includes(id) ? base.filter((x) => x !== id) : [...base, id])
+  }
 
   const { mutate: save, isPending } = useMutation({
     mutationFn: () => updateUser(member.id, {
@@ -808,7 +811,7 @@ function EditUserModal({ member, areas, onClose, onSaved }) {
       email: form.email,
       enabled: form.enabled,
       areaId: Number(form.areaId),
-      rolesId: [Number(form.roleId)],
+      rolesId: selectedRoleIds.map(Number),
     }),
     onSuccess: onSaved,
     onError: (err) => setError(getErrorMessage(err)),
@@ -819,6 +822,16 @@ function EditUserModal({ member, areas, onClose, onSaved }) {
   const handleSubmit = (e) => {
     e.preventDefault()
     setError('')
+    // Sin roles cargados no se puede saber cuáles tiene el miembro: guardar en ese estado
+    // le borraría todos.
+    if (roles.length === 0) {
+      setError('No se pudieron cargar los roles; no se guardaron cambios para no perder los actuales.')
+      return
+    }
+    if (selectedRoleIds.length === 0) {
+      setError('Elegí al menos un rol.')
+      return
+    }
     save()
   }
 
@@ -845,31 +858,37 @@ function EditUserModal({ member, areas, onClose, onSaved }) {
         <label className={`${label} mt-3`}>Email</label>
         <input type="email" value={form.email} onChange={set('email')} className={field} required />
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
-          <div>
-            <label className={label}>Área</label>
-            <select value={form.areaId} onChange={set('areaId')} className={field} required>
-              <option value="" disabled>Elegir área</option>
-              {areas.map((area) => (
-                <option key={area.id} value={area.id}>{area.name}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className={label}>Rol</label>
-            <select value={form.roleId} onChange={set('roleId')} className={field} required>
-              <option value="" disabled>Elegir rol</option>
-              {roles.map((role) => (
-                <option key={role.id} value={role.id}>{role.name}</option>
-              ))}
-            </select>
-            {rolesError && (
-              <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
-                No se pudieron cargar los roles disponibles.
-              </p>
-            )}
-          </div>
+        <label className={`${label} mt-3`}>Área</label>
+        <select value={form.areaId} onChange={set('areaId')} className={field} required>
+          <option value="" disabled>Elegir área</option>
+          {areas.map((area) => (
+            <option key={area.id} value={area.id}>{area.name}</option>
+          ))}
+        </select>
+
+        {/* Selección múltiple: el backend reemplaza todos los roles del usuario con los
+            que se envían, así que se muestran y conservan todos los actuales. */}
+        <label className={`${label} mt-3`}>Roles</label>
+        <div className="flex flex-wrap gap-x-4 gap-y-2">
+          {roles.map((role) => {
+            const id = String(role.id)
+            return (
+              <label key={role.id} className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selectedRoleIds.includes(id)}
+                  onChange={() => toggleRole(id)}
+                />
+                <span className="text-[13px] text-[var(--text-2)]">{role.name}</span>
+              </label>
+            )
+          })}
         </div>
+        {rolesError && (
+          <p className="text-[11.5px] mt-1" style={{ color: 'var(--danger)' }}>
+            No se pudieron cargar los roles disponibles.
+          </p>
+        )}
 
         <label className="flex items-center gap-2 mt-4 cursor-pointer">
           <input
