@@ -25,7 +25,9 @@ api.interceptors.response.use(
 // 403 se traduce a un mensaje de permisos por defecto para no dejar la UI en silencio.
 export const getErrorMessage = (err, fallback = 'Error desconocido') => {
     const status = err?.response?.status
-    const serverMsg = err?.response?.data?.message
+    // El GlobalExceptionHandler del backend responde { status, error, timestamp }; se
+    // acepta también "message" por si algún endpoint usa el formato por defecto de Spring.
+    const serverMsg = err?.response?.data?.error || err?.response?.data?.message
     if (status === 403) return serverMsg || 'No tenés permisos para realizar esta acción.'
     return serverMsg || (status ? `Error ${status}` : err?.message) || fallback
 }
@@ -42,8 +44,15 @@ export const getDocuments = () =>
 export const deleteDocument = (id) =>
     api.delete(`/documents/${id}`)
 
-export const askChat = (question, organizationId) =>
-    api.post('/chat/ask', { question, organizationId })
+// El backend exige conversationId (400 si falta) y que la conversación sea del usuario
+// logueado (403 si no). La organización y el área los toma del token, no del body.
+export const askChat = (question, conversationId) =>
+    api.post('/chat/ask', { question, conversationId })
+
+// --- Conversaciones ---
+// El backend asigna el usuario desde el token; devuelve la conversación creada (con id).
+export const createConversation = (title) =>
+    api.post('/conversation', { title, status: true })
 
 // --- Usuario logueado ---
 export const getCurrentUser = () =>

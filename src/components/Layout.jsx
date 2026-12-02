@@ -138,7 +138,7 @@ export default function Layout({ children }) {
         <nav className="flex flex-col gap-0.5 mt-1">
           {[
             dashboardItem,
-            ...(isStaff ? [{ to: '/documents', label: 'Documentos', Icon: IconDoc }] : []),
+            { to: '/documents', label: 'Documentos', Icon: IconDoc },
             chatItem,
             profileItem,
             ...(isStaff ? [{ to: '/company', label: isAdmin ? 'Empresa' : 'Mi área', Icon: IconBuilding }] : []),

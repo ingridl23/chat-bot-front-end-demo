@@ -32,7 +32,9 @@ export default function App() {
             <Routes>
               <Route path="/login" element={<Login />} />
               <Route path="/dashboard" element={<PrivateRoute><Dashboard /></PrivateRoute>} />
-              <Route path="/documents" element={<PrivateRoute><StaffRoute><Documents /></StaffRoute></PrivateRoute>} />
+              {/* Todos los roles leen documentos (el backend filtra por organización/área);
+                  solo el SUPER_ADMIN ve las acciones de subir y borrar. */}
+              <Route path="/documents" element={<PrivateRoute><Documents /></PrivateRoute>} />
               <Route path="/chat" element={<PrivateRoute><Chat /></PrivateRoute>} />
               <Route path="/profile" element={<PrivateRoute><Profile /></PrivateRoute>} />
               <Route path="/company" element={<PrivateRoute><StaffRoute><Company /></StaffRoute></PrivateRoute>} />

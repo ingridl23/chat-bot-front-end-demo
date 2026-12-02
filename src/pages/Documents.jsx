@@ -8,13 +8,15 @@ import { IconDoc, IconUpload, IconTrash } from '../components/icons'
 // El backend no expone un endpoint de estados de documento: se usa "1" (pendiente/activo) por defecto.
 const STATUS_ID = 1
 
-// Documento sin áreas asignadas = visible/afecta a toda la organización. El backend ya
-// rechaza (403) que un AREA_ADMIN borre o edite uno de estos, pero acá se oculta directamente
-// el botón para no ofrecer una acción que siempre va a fallar.
+// Documento sin áreas asignadas = visible para toda la organización.
 const isGlobalDoc = (doc) => !doc.areaIds || doc.areaIds.length === 0
 
+// Todos los roles leen documentos: el backend ya filtra (ADMIN ve toda la organización;
+// USER/AREA_ADMIN solo los globales y los de su área). Subir y borrar es exclusivo del
+// SUPER_ADMIN (departamento de Sistemas); al resto se le ocultan esas acciones porque
+// el backend las rechaza con 403.
 export default function Documents() {
-  const { isAdmin, isAreaAdmin, areaId, areaName } = useAuth()
+  const { isSuperAdmin } = useAuth()
   const queryClient = useQueryClient()
   const fileRef = useRef()
   const [title, setTitle] = useState('')
@@ -36,7 +38,7 @@ export default function Documents() {
       const { data } = await getAreas()
       return data
     },
-    enabled: isAdmin,
+    enabled: isSuperAdmin,
   })
 
   const { mutate: upload, isPending } = useMutation({
@@ -44,9 +46,7 @@ export default function Documents() {
       const form = new FormData()
       form.append('filePath', file)
       form.append('title', title)
-      if (isAreaAdmin) {
-        form.append('areaIds', areaId)
-      } else if (isAdmin && selectedAreaId) {
+      if (selectedAreaId) {
         form.append('areaIds', selectedAreaId)
       }
       form.append('statusId', STATUS_ID)
@@ -111,7 +111,14 @@ export default function Documents() {
       <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-9 py-6 sm:py-10">
         <h2 className="text-2xl font-bold text-[var(--text)] mb-6 tracking-tight">Documentos</h2>
 
-        {/* Subir */}
+        {!isSuperAdmin && (
+          <p className="text-[13px] text-[var(--muted)] -mt-3 mb-6">
+            Solo lectura. La carga y baja de documentos la gestiona el departamento de Sistemas.
+          </p>
+        )}
+
+        {/* Subir (solo SUPER_ADMIN) */}
+        {isSuperAdmin && (
         <div
           className="rounded-[16px] p-4 sm:p-[22px] mb-[22px] bg-[var(--panel)] border border-[var(--border-strong)]"
           style={{ boxShadow: 'var(--shadow-sm)' }}
@@ -149,13 +156,7 @@ export default function Documents() {
             />
           </label>
 
-          {isAreaAdmin && (
-            <p className="text-[12.5px] mt-3" style={{ color: 'var(--muted)' }}>
-              Se subirá a tu área: <span className="font-semibold text-[var(--text)]">{areaName || '—'}</span>
-            </p>
-          )}
-
-          {isAdmin && (
+          {(
             <div className="mt-3">
               <label className="block text-[13px] font-semibold text-[var(--text-2)] mb-1.5">Área de destino</label>
               <select
@@ -185,6 +186,7 @@ export default function Documents() {
             {isPending ? 'Subiendo...' : 'Subir PDF'}
           </button>
         </div>
+        )}
 
         {/* Listado */}
         <div
@@ -235,7 +237,7 @@ export default function Documents() {
                       </span>
                     )}
                     <span className="text-[12.5px] text-[var(--muted)] font-mono whitespace-nowrap">{formatSize(doc.fileSize)}</span>
-                    {(isAdmin || !isGlobalDoc(doc)) && (
+                    {isSuperAdmin && (
                       <button
                         type="button"
                         onClick={() => setDocToDelete(doc)}

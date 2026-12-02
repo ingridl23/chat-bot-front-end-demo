@@ -5,7 +5,7 @@ import { IconDoc, IconChat } from '../components/icons'
 
 export default function Dashboard() {
   const navigate = useNavigate()
-  const { isStaff } = useAuth()
+  const { isSuperAdmin } = useAuth()
 
   const card =
     'text-left rounded-[16px] p-6 cursor-pointer transition-[transform,box-shadow] duration-200 ' +
@@ -18,7 +18,7 @@ export default function Dashboard() {
         <p className="text-[14.5px] text-[var(--text-2)] mb-7">Seleccioná una sección para comenzar.</p>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {isStaff && (
+          {(
             <button
               onClick={() => navigate('/documents')}
               className={card}
@@ -32,7 +32,9 @@ export default function Dashboard() {
               </div>
               <div className="text-base font-bold text-[var(--text)]">Documentos</div>
               <p className="text-[13.5px] text-[var(--text-2)] mt-1.5 leading-relaxed">
-                Subí y gestioná los PDFs de la organización
+                {isSuperAdmin
+                  ? 'Subí y gestioná los PDFs de la organización'
+                  : 'Consultá los PDFs disponibles para tu área'}
               </p>
             </button>
           )}

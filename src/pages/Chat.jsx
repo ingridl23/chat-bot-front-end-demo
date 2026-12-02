@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import Layout from '../components/Layout'
-import { askChat, getActiveAISettings } from '../services/api'
+import { askChat, createConversation, getActiveAISettings, getErrorMessage } from '../services/api'
 import { IconSend } from '../components/icons'
 import { useAuth } from '../context/AuthContext'
 import { splitPrompt } from '../utils/systemPrompt'
@@ -54,25 +54,54 @@ export default function Chat() {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages.length])
 
+  // El backend exige un conversationId propio del usuario en cada pregunta. Se crea una
+  // conversación la primera vez que se pregunta y su id se guarda por usuario; "Limpiar
+  // historial" la descarta para que la próxima pregunta arranque una nueva.
+  const conversationKey = `chat_conversation_${user?.id ?? 'anon'}`
+
+  const ensureConversation = async (firstQuestion) => {
+    const saved = Number(localStorage.getItem(conversationKey))
+    if (saved) return saved
+    const { data } = await createConversation(firstQuestion.slice(0, 60))
+    localStorage.setItem(conversationKey, String(data.id))
+    return data.id
+  }
+
   const clearChat = () => {
     setHistory([])
     localStorage.removeItem(storageKey)
+    localStorage.removeItem(conversationKey)
   }
 
   const handleSend = async (e) => {
     e.preventDefault()
     const question = input.trim()
-    if (!question || loading) return
+    if (!question || loading || !user) return
 
     setHistory((prev) => [...prev, { role: 'user', text: question }])
     setInput('')
     setLoading(true)
 
     try {
-      const { data } = await askChat(question, organizationId)
-      setHistory((prev) => [...prev, { role: 'bot', text: data.answer, source: data.source }])
-    } catch {
-      setHistory((prev) => [...prev, { role: 'bot', text: 'Ocurrió un error. Intentá de nuevo.' }])
+      let conversationId = await ensureConversation(question)
+      let response
+      try {
+        response = await askChat(question, conversationId)
+      } catch (err) {
+        // 403 = la conversación guardada ya no existe o no es de este usuario (p. ej. se
+        // reinició la base): se descarta, se crea una nueva y se reintenta una sola vez.
+        if (err?.response?.status !== 403) throw err
+        localStorage.removeItem(conversationKey)
+        conversationId = await ensureConversation(question)
+        response = await askChat(question, conversationId)
+      }
+      const { data } = response
+      setHistory((prev) => [...prev, { role: 'bot', text: data.answer, sources: data.sources }])
+    } catch (err) {
+      setHistory((prev) => [
+        ...prev,
+        { role: 'bot', text: `Ocurrió un error (${getErrorMessage(err)}). Intentá de nuevo.` },
+      ])
     } finally {
       setLoading(false)
     }
@@ -132,12 +161,14 @@ export default function Chat() {
                   >
                     {msg.text}
                   </div>
-                  {msg.source && (
+                  {/* El backend devuelve "sources" (lista); "source" queda por compatibilidad
+                      con historiales guardados antes de este cambio. */}
+                  {(msg.sources?.length > 0 || msg.source) && (
                     <div
                       className="inline-flex items-center gap-1.5 self-start rounded-[9px] px-2.5 py-1.5 text-[11.5px]
                         bg-[var(--panel-2)] text-[var(--text-2)] border border-[var(--border)]"
                     >
-                      {msg.source}
+                      {msg.sources?.length > 0 ? msg.sources.join(' · ') : msg.source}
                     </div>
                   )}
                 </div>

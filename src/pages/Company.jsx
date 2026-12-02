@@ -44,7 +44,7 @@ const AREA_ADMIN_TABS = [
 ]
 
 export default function Company() {
-  const { organizationId, isAdmin, areaId, isLoading: authLoading, isError: authError } = useAuth()
+  const { organizationId, isAdmin, isSuperAdmin, areaId, isLoading: authLoading, isError: authError } = useAuth()
   const [tab, setTab] = useState('branding')
 
   const tabs = isAdmin ? ADMIN_TABS : AREA_ADMIN_TABS
@@ -96,7 +96,7 @@ export default function Company() {
               <ChatToneTab organizationId={organizationId} isAdmin={isAdmin} fixedAreaId={isAdmin ? null : areaId} />
             )}
             {activeTab === 'members' && (
-              <MembersTab organizationId={organizationId} isAdmin={isAdmin} myAreaId={areaId} />
+              <MembersTab organizationId={organizationId} isAdmin={isAdmin} isSuperAdmin={isSuperAdmin} myAreaId={areaId} />
             )}
           </>
         )}
@@ -381,7 +381,7 @@ function ChatToneTab({ organizationId, isAdmin, fixedAreaId }) {
   )
 }
 
-function MembersTab({ organizationId, isAdmin, myAreaId }) {
+function MembersTab({ organizationId, isAdmin, isSuperAdmin, myAreaId }) {
   const queryClient = useQueryClient()
   const [selectedAreaId, setSelectedAreaId] = useState('')
   const [showCreate, setShowCreate] = useState(false)
@@ -501,7 +501,8 @@ function MembersTab({ organizationId, isAdmin, myAreaId }) {
                     >
                       {member.enabled ? 'Activo' : 'Inactivo'}
                     </span>
-                    {isAdmin && (
+                    {/* Editar usuarios es exclusivo del SUPER_ADMIN (Sistemas); el ADMIN solo da de alta. */}
+                    {isSuperAdmin && (
                       <button
                         type="button"
                         onClick={() => setEditingMember(member)}
@@ -654,7 +655,9 @@ function CreateUserModal({ areas, onClose, onCreated }) {
   })
   // El backend puede devolver un payload corrupto (200 con error serializado en el cuerpo)
   // si la relación Role/Permission tiene una referencia circular: nunca confiar en la forma.
-  const roles = Array.isArray(rolesData) ? rolesData : []
+  // SUPER_ADMIN no se ofrece en el alta: un ADMIN no puede asignarlo (403) y se otorga
+  // desde Sistemas.
+  const roles = (Array.isArray(rolesData) ? rolesData : []).filter((r) => r.name !== 'SUPER_ADMIN')
 
   const { mutate: save, isPending } = useMutation({
     mutationFn: () => createUser({
