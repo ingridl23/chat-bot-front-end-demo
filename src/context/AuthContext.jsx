@@ -51,10 +51,12 @@ export function AuthProvider({ children }) {
   }, [queryClient])
 
   const roleNames = (user?.roles || []).map((r) => roleName(r).toUpperCase())
-  const isAdmin = roleNames.includes('ADMIN')
-  const isAreaAdmin = roleNames.includes('AREA_ADMIN')
   // SUPER_ADMIN = departamento de Sistemas: único que sube/borra documentos y edita usuarios.
   const isSuperAdmin = roleNames.includes('SUPER_ADMIN')
+  // Igual que la jerarquía del backend (SecurityConfig.roleHierarchy): SUPER_ADMIN incluye
+  // todo lo de ADMIN, aunque el usuario no tenga además el rol ADMIN.
+  const isAdmin = roleNames.includes('ADMIN') || isSuperAdmin
+  const isAreaAdmin = roleNames.includes('AREA_ADMIN')
   const isStaff = isAdmin || isAreaAdmin
   const organizationId = user?.organization?.id ?? user?.organizationId ?? null
   const areaId = user?.area?.id ?? user?.areaId ?? null
