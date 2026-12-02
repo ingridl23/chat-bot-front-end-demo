@@ -2,7 +2,15 @@ import { useState, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import Layout from '../components/Layout'
 import { useAuth } from '../context/AuthContext'
-import { getDocuments, uploadDocument, deleteDocument, getAreas, getErrorMessage } from '../services/api'
+import {
+  getDocuments,
+  getDocumentsByOrganization,
+  getOrganizations,
+  uploadDocument,
+  deleteDocument,
+  getAreas,
+  getErrorMessage,
+} from '../services/api'
 import { IconDoc, IconUpload, IconTrash } from '../components/icons'
 
 // El backend no expone un endpoint de estados de documento: se usa "1" (pendiente/activo) por defecto.
@@ -16,7 +24,7 @@ const isGlobalDoc = (doc) => !doc.areaIds || doc.areaIds.length === 0
 // SUPER_ADMIN (departamento de Sistemas); al resto se le ocultan esas acciones porque
 // el backend las rechaza con 403.
 export default function Documents() {
-  const { isSuperAdmin } = useAuth()
+  const { isSuperAdmin, organizationId } = useAuth()
   const queryClient = useQueryClient()
   const fileRef = useRef()
   const [title, setTitle] = useState('')
@@ -24,22 +32,46 @@ export default function Documents() {
   const [selectedAreaId, setSelectedAreaId] = useState('')
   const [uploadError, setUploadError] = useState('')
 
-  const { data: documents = [], isLoading } = useQuery({
-    queryKey: ['documents'],
-    queryFn: async () => {
-      const { data } = await getDocuments()
-      return data
-    },
-  })
+  // El SUPER_ADMIN gestiona documentos de cualquier organización: elige cuál con el
+  // selector ('' = la propia). El listado, las áreas y la carga siguen esa elección.
+  const [selectedOrgId, setSelectedOrgId] = useState('')
+  const targetOrgId = isSuperAdmin && selectedOrgId ? Number(selectedOrgId) : organizationId
 
-  const { data: areas = [] } = useQuery({
-    queryKey: ['areas'],
+  const { data: organizations = [] } = useQuery({
+    queryKey: ['organizations'],
     queryFn: async () => {
-      const { data } = await getAreas()
+      const { data } = await getOrganizations()
       return data
     },
     enabled: isSuperAdmin,
   })
+
+  // El resto de los roles usa GET /documents (su organización, filtrada por área en el backend).
+  const { data: documents = [], isLoading } = useQuery({
+    queryKey: ['documents', isSuperAdmin ? targetOrgId : 'own'],
+    queryFn: async () => {
+      const { data } = isSuperAdmin
+        ? await getDocumentsByOrganization(targetOrgId)
+        : await getDocuments()
+      return data
+    },
+    enabled: !isSuperAdmin || !!targetOrgId,
+  })
+
+  const { data: areas = [] } = useQuery({
+    queryKey: ['areas', targetOrgId],
+    queryFn: async () => {
+      const { data } = await getAreas(targetOrgId)
+      return data
+    },
+    enabled: isSuperAdmin && !!targetOrgId,
+  })
+
+  const changeOrganization = (value) => {
+    setSelectedOrgId(value)
+    // Las áreas son de cada organización: la elegida antes ya no aplica.
+    setSelectedAreaId('')
+  }
 
   const { mutate: upload, isPending } = useMutation({
     mutationFn: async () => {
@@ -50,6 +82,7 @@ export default function Documents() {
         form.append('areaIds', selectedAreaId)
       }
       form.append('statusId', STATUS_ID)
+      form.append('organizationId', targetOrgId)
       return uploadDocument(form)
     },
     onSuccess: () => {
@@ -115,6 +148,26 @@ export default function Documents() {
           <p className="text-[13px] text-[var(--muted)] -mt-3 mb-6">
             Solo lectura. La carga y baja de documentos la gestiona el departamento de Sistemas.
           </p>
+        )}
+
+        {/* Organización a gestionar (solo SUPER_ADMIN): define el listado, las áreas y la carga */}
+        {isSuperAdmin && (
+          <div className="mb-[22px]">
+            <label className="block text-[13px] font-semibold text-[var(--text-2)] mb-1.5">Organización</label>
+            <select
+              value={selectedOrgId || String(organizationId ?? '')}
+              onChange={(e) => changeOrganization(e.target.value)}
+              className="w-full rounded-[10px] px-3.5 py-2.5 text-sm outline-none border transition
+                bg-[var(--field)] text-[var(--text)] border-[var(--border-strong)]
+                focus:border-[var(--accent)] focus:shadow-[0_0_0_3px_var(--focus-ring)]"
+            >
+              {organizations.map((org) => (
+                <option key={org.id} value={org.id}>
+                  {org.name}{org.id === organizationId ? ' (tu organización)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
         )}
 
         {/* Subir (solo SUPER_ADMIN) */}

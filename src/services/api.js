@@ -41,6 +41,10 @@ export const uploadDocument = (formData) =>
 export const getDocuments = () =>
     api.get('/documents')
 
+// Documentos de una organización puntual (el SUPER_ADMIN puede pedir cualquiera).
+export const getDocumentsByOrganization = (organizationId) =>
+    api.get(`/documents/organization/${organizationId}`)
+
 export const deleteDocument = (id) =>
     api.delete(`/documents/${id}`)
 
@@ -132,6 +136,10 @@ export const updateCurrentUserPassword = (data) =>
     api.put('/users/me/password', data)
 
 // --- Organización (branding del chatbot) ---
+// SUPER_ADMIN: todas las organizaciones; resto: solo la propia.
+export const getOrganizations = () =>
+    api.get('/organizations')
+
 export const getOrganization = (id) =>
     api.get(`/organizations/${id}`)
 
@@ -176,8 +184,10 @@ export const updateUser = (id, data) =>
 export const getRoles = () =>
     api.get('/roles')
 
-export const getAreas = () =>
-    api.get('/areas')
+// Sin organizationId: áreas de la propia organización. Con organizationId (solo SUPER_ADMIN;
+// para el resto el backend responde 403 si no es la propia): áreas de esa organización.
+export const getAreas = (organizationId) =>
+    api.get('/areas', organizationId ? { params: { organizationId } } : undefined)
 
 export const getArea = (id) =>
     api.get(`/areas/${id}`)
