@@ -135,10 +135,10 @@ export default function Chat() {
       try {
         await askChatStream(question, conversationId, handlers)
       } catch (err) {
-        // 403 antes de empezar = la conversación guardada ya no existe o no es de este
-        // usuario (p. ej. se reinició la base): se descarta, se crea una nueva y se
-        // reintenta una sola vez.
-        if (started || err?.response?.status !== 403) throw err
+        // Antes de empezar, 404 (no existe o no es de este usuario, p. ej. se reinició la
+        // base), 409 (está cerrada) o 403 = la conversación guardada ya no sirve: se
+        // descarta, se crea una nueva y se reintenta una sola vez.
+        if (started || ![403, 404, 409].includes(err?.response?.status)) throw err
         localStorage.removeItem(conversationKey)
         conversationId = await ensureConversation(question)
         await askChatStream(question, conversationId, handlers)
