@@ -1,11 +1,17 @@
 import { useState, useEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import Layout from '../components/Layout'
+import LlmProvidersTab from '../components/LlmProvidersTab'
 import { useAuth } from '../context/AuthContext'
 import { splitPrompt, joinPrompt } from '../utils/systemPrompt'
+import { roleLabel, roleLabels } from '../utils/roles'
 import {
   getOrganization,
   updateOrganization,
+  uploadOrganizationLogo,
+  uploadOrganizationFavicon,
+  uploadOrganizationAvatar,
+  brandingImageUrl,
   getAllAISettings,
   createAISettings,
   getUsers,
@@ -39,6 +45,9 @@ const ADMIN_TABS = [
 // El tono del chat lo configura únicamente el ADMIN general (el backend rechaza con 403
 // cualquier intento de un AREA_ADMIN de crear/editar AISettings), por eso no se le muestra
 // esta pestaña.
+// Proveedores de IA (API keys) y guardrails: solo SUPER_ADMIN (Sistemas).
+const SUPER_ADMIN_TABS = [...ADMIN_TABS, { id: 'providers', label: 'Proveedores de IA' }]
+
 const AREA_ADMIN_TABS = [
   { id: 'members', label: 'Integrantes de mi área' },
 ]
@@ -47,7 +56,7 @@ export default function Company() {
   const { organizationId, isAdmin, isSuperAdmin, areaId, isLoading: authLoading, isError: authError } = useAuth()
   const [tab, setTab] = useState('branding')
 
-  const tabs = isAdmin ? ADMIN_TABS : AREA_ADMIN_TABS
+  const tabs = isSuperAdmin ? SUPER_ADMIN_TABS : isAdmin ? ADMIN_TABS : AREA_ADMIN_TABS
   const activeTab = tabs.some((t) => t.id === tab) ? tab : tabs[0].id
 
   return (
@@ -98,6 +107,7 @@ export default function Company() {
             {activeTab === 'members' && (
               <MembersTab organizationId={organizationId} isAdmin={isAdmin} isSuperAdmin={isSuperAdmin} myAreaId={areaId} />
             )}
+            {activeTab === 'providers' && isSuperAdmin && <LlmProvidersTab />}
           </>
         )}
       </div>
@@ -121,12 +131,12 @@ function BrandingTab({ organizationId }) {
 
   useEffect(() => {
     if (org) {
+      // El logo y el favicon no van en este formulario: se suben aparte (BrandingImageField)
+      // y el PUT de la organización los ignora.
       setForm({
         name: org.name || '',
-        logoUrl: org.logoUrl || '',
         primaryColor: org.primaryColor || '#2b2926',
         secondaryColor: org.secondaryColor || '#efece7',
-        faviconUrl: org.faviconUrl || '',
         domain: org.domain || '',
         supportEmail: org.supportEmail || '',
       })
@@ -171,14 +181,30 @@ function BrandingTab({ organizationId }) {
           <label className={label}>Dominio</label>
           <input type="text" value={form.domain} onChange={set('domain')} className={field} required />
         </div>
-        <div>
-          <label className={label}>URL del logo</label>
-          <input type="text" value={form.logoUrl} onChange={set('logoUrl')} className={field} required />
-        </div>
-        <div>
-          <label className={label}>URL del favicon</label>
-          <input type="text" value={form.faviconUrl} onChange={set('faviconUrl')} className={field} required />
-        </div>
+        <BrandingImageField
+          title="Logo"
+          hint="PNG, JPG o WebP, hasta 2 MB."
+          accept="image/png,image/jpeg,image/webp"
+          currentPath={org.logoUrl}
+          upload={(file) => uploadOrganizationLogo(organizationId, file)}
+          organizationId={organizationId}
+        />
+        <BrandingImageField
+          title="Favicon"
+          hint="ICO, PNG, JPG o WebP, hasta 2 MB. Idealmente cuadrado (32×32 o 64×64)."
+          accept="image/x-icon,image/vnd.microsoft.icon,.ico,image/png,image/jpeg,image/webp"
+          currentPath={org.faviconUrl}
+          upload={(file) => uploadOrganizationFavicon(organizationId, file)}
+          organizationId={organizationId}
+        />
+        <BrandingImageField
+          title="Ícono del bot en el chat"
+          hint="Se muestra junto a cada respuesta. PNG, JPG o WebP cuadrado, hasta 2 MB. Si no subís uno, se usa el logo."
+          accept="image/png,image/jpeg,image/webp"
+          currentPath={org.avatarUrl}
+          upload={(file) => uploadOrganizationAvatar(organizationId, file)}
+          organizationId={organizationId}
+        />
         <div>
           <label className={label}>Color primario</label>
           <div className="flex items-center gap-2">
@@ -214,6 +240,76 @@ function BrandingTab({ organizationId }) {
   )
 }
 
+const MAX_BRANDING_BYTES = 2 * 1024 * 1024
+
+// Imagen de marca (logo o favicon): vista previa de la actual y botón para reemplazarla. Se
+// sube apenas se elige el archivo, independiente del botón "Guardar cambios" del formulario.
+function BrandingImageField({ title, hint, accept, currentPath, upload, organizationId }) {
+  const queryClient = useQueryClient()
+  const [error, setError] = useState('')
+  const [done, setDone] = useState(false)
+  // URL que no cargó (p. ej. el archivo ya no existe en el servidor). Cada subida devuelve
+  // una ruta nueva (?v=...), así que la imagen nueva se vuelve a intentar sola.
+  const [brokenSrc, setBrokenSrc] = useState(null)
+
+  const { mutate: send, isPending } = useMutation({
+    mutationFn: (file) => upload(file),
+    onSuccess: () => {
+      setError('')
+      setDone(true)
+      setTimeout(() => setDone(false), 2500)
+      // Refresca este formulario y el logo de la barra lateral (misma query).
+      queryClient.invalidateQueries({ queryKey: ['organization', organizationId] })
+    },
+    onError: (err) => setError(`No se pudo subir: ${getErrorMessage(err)}`),
+  })
+
+  const onPick = (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = '' // permite volver a elegir el mismo archivo
+    if (!file) return
+    if (file.size > MAX_BRANDING_BYTES) {
+      setError('La imagen supera los 2 MB.')
+      return
+    }
+    setError('')
+    send(file)
+  }
+
+  const src = brandingImageUrl(currentPath)
+  const broken = src !== null && src === brokenSrc
+
+  return (
+    <div>
+      <label className={label}>{title}</label>
+      <div className="flex items-center gap-3">
+        <div
+          className="w-14 h-14 rounded-[10px] flex items-center justify-center shrink-0 overflow-hidden border border-[var(--border-strong)]"
+          style={{ background: 'var(--panel-2)' }}
+        >
+          {src && !broken ? (
+            <img src={src} alt={title} className="max-w-full max-h-full object-contain" onError={() => setBrokenSrc(src)} />
+          ) : (
+            <span className="text-[11px] text-[var(--muted)]">Sin imagen</span>
+          )}
+        </div>
+        <label
+          className={`inline-flex items-center rounded-[9px] px-3.5 py-2.5 text-[13px] font-semibold whitespace-nowrap ${
+            isPending ? 'opacity-50 cursor-wait' : 'cursor-pointer hover:opacity-90'
+          }`}
+          style={{ background: 'var(--panel-2)', color: 'var(--text)' }}
+        >
+          {isPending ? 'Subiendo...' : src && !broken ? 'Cambiar imagen' : 'Subir imagen'}
+          <input type="file" accept={accept} onChange={onPick} disabled={isPending} className="hidden" />
+        </label>
+      </div>
+      <p className="text-[12px] text-[var(--muted)] mt-1.5">{hint}</p>
+      {error && <p className="text-[13px] mt-1" style={{ color: 'var(--danger)' }}>{error}</p>}
+      {done && <p className="text-[13px] mt-1" style={{ color: 'var(--text-2)' }}>Imagen actualizada.</p>}
+    </div>
+  )
+}
+
 function ChatToneTab({ organizationId, isAdmin, fixedAreaId }) {
   const queryClient = useQueryClient()
   const [scopeAreaId, setScopeAreaId] = useState('')
@@ -246,12 +342,11 @@ function ChatToneTab({ organizationId, isAdmin, fixedAreaId }) {
   useEffect(() => {
     const { greeting, tone } = splitPrompt(activeSetting?.systemPrompt)
     setForm({
-      modelName: activeSetting?.modelName || 'gpt-4o-mini',
-      provider: activeSetting?.provider || 'openai',
       temperature: activeSetting?.temperature ?? 0.7,
       maxTokens: activeSetting?.maxTokens ?? 800,
       greeting,
       tone,
+      instructions: activeSetting?.adminInstructions || '',
     })
     setSaved(false)
     // effectiveAreaId entra en las deps para recalcular el form al cambiar de área,
@@ -263,9 +358,15 @@ function ChatToneTab({ organizationId, isAdmin, fixedAreaId }) {
     mutationFn: () => createAISettings({
       organizationId,
       areaId: effectiveAreaId,
+      // Personalidad (saludo + tono): el modelo la toma solo como nombre, tono y estilo.
       systemPrompt: joinPrompt(form.greeting, form.tone),
-      modelName: form.modelName,
-      provider: form.provider,
+      // Instrucciones: información y criterios que el modelo usa al responder, al nivel de
+      // los documentos. Ninguno de los dos puede anular las reglas de seguridad.
+      adminInstructions: form.instructions.trim(),
+      // Proveedor y modelo no se eligen desde el panel: vacíos = la cadena configurada en el
+      // backend (Claude primero, Groq de respaldo) con el modelo por defecto de cada uno.
+      modelName: '',
+      provider: '',
       temperature: Number(form.temperature),
       maxTokens: Number(form.maxTokens),
       active: true,
@@ -327,14 +428,6 @@ function ChatToneTab({ organizationId, isAdmin, fixedAreaId }) {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
-          <label className={label}>Proveedor</label>
-          <input type="text" value={form.provider} onChange={set('provider')} className={field} placeholder="openai" required />
-        </div>
-        <div>
-          <label className={label}>Modelo</label>
-          <input type="text" value={form.modelName} onChange={set('modelName')} className={field} placeholder="gpt-4o-mini" required />
-        </div>
-        <div>
           <label className={label}>Temperatura (0 a 1)</label>
           <input type="number" min="0" max="1" step="0.1" value={form.temperature} onChange={set('temperature')} className={field} required />
         </div>
@@ -354,15 +447,40 @@ function ChatToneTab({ organizationId, isAdmin, fixedAreaId }) {
           />
         </div>
         <div className="md:col-span-2">
-          <label className={label}>Tono e instrucciones generales</label>
+          <label className={label}>Personalidad (tono y estilo)</label>
           <textarea
             value={form.tone}
             onChange={set('tone')}
-            rows={5}
+            rows={3}
             className={`${field} resize-y`}
-            placeholder="Ej: Respondé de forma clara y formal, solo sobre los documentos cargados de esta área."
+            placeholder="Ej: Sos Sofi, la asistente virtual de la empresa. Respondé de forma clara, cordial y breve."
             required
           />
+          <p className="text-[12px] text-[var(--muted)] mt-1.5">
+            Cómo habla el bot: nombre, tono y estilo. No pongas acá datos ni indicaciones sobre qué responder.
+          </p>
+        </div>
+        <div className="md:col-span-2">
+          <label className={label}>Instrucciones del administrador (opcional)</label>
+          <textarea
+            value={form.instructions}
+            onChange={set('instructions')}
+            rows={6}
+            maxLength={4000}
+            className={`${field} resize-y`}
+            placeholder={'Ej:\n- El horario de atención es de lunes a viernes de 9 a 18.\n- Los reclamos de facturación se derivan a Administración (interno 214).\n- Si preguntan por turnos, indicá que se piden desde la web.'}
+          />
+          <p className="text-[12px] text-[var(--muted)] mt-1.5">
+            Información y criterios que el bot usa para responder, igual que los documentos cargados: horarios,
+            a qué oficina derivar cada trámite, cómo tratar ciertos temas. No pueden cambiar las reglas de
+            seguridad (por ejemplo, no le permiten inventar datos). Máximo 4000 caracteres.
+          </p>
+          {effectiveAreaId && (
+            <p className="text-[12px] text-[var(--text-2)] mt-1">
+              Las instrucciones de &quot;Toda la organización&quot; también se aplican en esta área: acá cargá solo
+              las propias del área, que se suman a esas.
+            </p>
+          )}
         </div>
       </div>
 
@@ -471,7 +589,7 @@ function MembersTab({ organizationId, isAdmin, isSuperAdmin, myAreaId }) {
         ) : (
           <ul>
             {users.map((member) => {
-              const roleNames = (member.roles || []).map((r) => (typeof r === 'object' ? r.name : r)).join(', ')
+              const roleNames = roleLabels(member.roles)
               return (
                 <li
                   key={member.id}
@@ -722,7 +840,7 @@ function CreateUserModal({ areas, onClose, onCreated }) {
             <select value={form.roleId} onChange={set('roleId')} className={field} required>
               <option value="" disabled>Elegir rol</option>
               {roles.map((role) => (
-                <option key={role.id} value={role.id}>{role.name}</option>
+                <option key={role.id} value={role.id}>{roleLabel(role)}</option>
               ))}
             </select>
             {rolesError && (
@@ -879,7 +997,7 @@ function EditUserModal({ member, areas, onClose, onSaved }) {
                   checked={selectedRoleIds.includes(id)}
                   onChange={() => toggleRole(id)}
                 />
-                <span className="text-[13px] text-[var(--text-2)]">{role.name}</span>
+                <span className="text-[13px] text-[var(--text-2)]">{roleLabel(role)}</span>
               </label>
             )
           })}

@@ -12,6 +12,7 @@ import {
   getErrorMessage,
 } from '../services/api'
 import { IconDoc, IconUpload, IconTrash } from '../components/icons'
+import VectorIndexPanel from '../components/VectorIndexPanel'
 
 // El backend no expone un endpoint de estados de documento: se usa "1" (pendiente/activo) por defecto.
 const STATUS_ID = 1
@@ -67,6 +68,12 @@ export default function Documents() {
     enabled: isSuperAdmin && !!targetOrgId,
   })
 
+  // Subir o borrar cambia los chunks: el estado del índice semántico deja de ser válido.
+  const refreshDocuments = () => {
+    queryClient.invalidateQueries({ queryKey: ['documents'] })
+    queryClient.invalidateQueries({ queryKey: ['vector-index-status'] })
+  }
+
   const changeOrganization = (value) => {
     setSelectedOrgId(value)
     // Las áreas son de cada organización: la elegida antes ya no aplica.
@@ -86,7 +93,7 @@ export default function Documents() {
       return uploadDocument(form)
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['documents'] })
+      refreshDocuments()
       setTitle('')
       setFile(null)
       setSelectedAreaId('')
@@ -112,7 +119,7 @@ export default function Documents() {
   const { mutate: removeDocument, isPending: isDeleting, variables: deletingId } = useMutation({
     mutationFn: ({ id }) => deleteDocument(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['documents'] })
+      refreshDocuments()
       setDeleteError('')
     },
     onError: (err, { title }) => {
@@ -169,6 +176,9 @@ export default function Documents() {
             </select>
           </div>
         )}
+
+        {/* Estado del índice semántico y reindexación de la organización elegida (solo SUPER_ADMIN) */}
+        {isSuperAdmin && targetOrgId && <VectorIndexPanel organizationId={targetOrgId} />}
 
         {/* Subir (solo SUPER_ADMIN) */}
         {isSuperAdmin && (

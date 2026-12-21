@@ -3,10 +3,20 @@ import { useQuery } from '@tanstack/react-query'
 import Layout from '../components/Layout'
 import { askChatStream, closeConversation, createConversation, getActiveAISettings, getErrorMessage } from '../services/api'
 import { IconSend } from '../components/icons'
+import BotAvatar from '../components/BotAvatar'
 import { useAuth } from '../context/AuthContext'
 import { splitPrompt } from '../utils/systemPrompt'
 
 const DEFAULT_GREETING = 'Hola. Puedo responder preguntas sobre los documentos cargados. ¿En qué te ayudo?'
+
+// Errores con el stream ya abierto (evento "error" del backend o conexión cortada). El backend
+// manda el mensaje en inglés, así que se muestra uno propio según el código.
+const STREAM_ERROR_TEXT = {
+  STREAM_INTERRUPTED: 'La respuesta se interrumpió. Intentá de nuevo.',
+  LLM_UNAVAILABLE: 'El asistente no está disponible en este momento. Intentá de nuevo en unos minutos.',
+  DISCONNECTED: 'Se perdió la conexión con el servidor. Intentá de nuevo.',
+  INTERNAL_ERROR: 'Ocurrió un error al generar la respuesta. Intentá de nuevo.',
+}
 
 export default function Chat() {
   const { user, organizationId, areaId } = useAuth()
@@ -98,56 +108,54 @@ export default function Chat() {
     // del bot y los siguientes se van sumando al último. Los updaters de setHistory son puros
     // (StrictMode los ejecuta dos veces); el estado "ya empezó" vive afuera, en started.
     let started = false
-    const onChunk = (chunk) => {
+    // setText(fn) aplica fn al texto del mensaje del bot de esta respuesta, creándolo si es
+    // el primer fragmento.
+    const setText = (fn) => {
       if (!started) {
         started = true
         setWaitingFirstChunk(false)
-        setHistory((prev) => [...prev, { role: 'bot', text: chunk }])
+        setHistory((prev) => [...prev, { role: 'bot', text: fn('') }])
       } else {
         setHistory((prev) => {
           const copy = prev.slice()
           const last = copy[copy.length - 1]
-          copy[copy.length - 1] = { ...last, text: last.text + chunk }
+          copy[copy.length - 1] = { ...last, text: fn(last.text) }
           return copy
         })
       }
+    }
+    const handlers = {
+      onDelta: (chunk) => setText((current) => current + chunk),
+      // La moderación rechazó la respuesta: se reemplaza todo lo mostrado por el aviso.
+      onReplace: (text) => setText(() => text),
     }
 
     try {
       let conversationId = await ensureConversation(question)
       try {
-        await askChatStream(question, conversationId, onChunk)
+        await askChatStream(question, conversationId, handlers)
       } catch (err) {
-        // 403 antes de empezar = la conversación guardada ya no existe o no es de este
-        // usuario (p. ej. se reinició la base): se descarta, se crea una nueva y se
-        // reintenta una sola vez.
-        if (started || err?.response?.status !== 403) throw err
+        // Antes de empezar, 404 (no existe o no es de este usuario, p. ej. se reinició la
+        // base), 409 (está cerrada) o 403 = la conversación guardada ya no sirve: se
+        // descarta, se crea una nueva y se reintenta una sola vez.
+        if (started || ![403, 404, 409].includes(err?.response?.status)) throw err
         localStorage.removeItem(conversationKey)
         conversationId = await ensureConversation(question)
-        await askChatStream(question, conversationId, onChunk)
+        await askChatStream(question, conversationId, handlers)
       }
       if (!started) {
         setHistory((prev) => [...prev, { role: 'bot', text: 'No se recibió respuesta. Intentá de nuevo.' }])
       }
     } catch (err) {
-      const text = started
-        ? 'La respuesta se interrumpió. Intentá de nuevo.'
-        : `Ocurrió un error (${getErrorMessage(err)}). Intentá de nuevo.`
+      const text = err?.stream
+        ? STREAM_ERROR_TEXT[err.stream.code] || STREAM_ERROR_TEXT.INTERNAL_ERROR
+        : getErrorMessage(err)
       setHistory((prev) => [...prev, { role: 'bot', text }])
     } finally {
       setLoading(false)
       setWaitingFirstChunk(false)
     }
   }
-
-  const Avatar = () => (
-    <div
-      className="w-7 h-7 rounded-lg shrink-0 flex items-center justify-center text-[11px] font-bold"
-      style={{ background: 'var(--accent)', color: 'var(--accent-text)' }}
-    >
-      AI
-    </div>
-  )
 
   return (
     <Layout>
@@ -179,7 +187,7 @@ export default function Chat() {
                 key={i}
                 className={`flex gap-2.5 animate-[gfade_.25s_ease] ${isUser ? 'justify-end' : 'justify-start'}`}
               >
-                {!isUser && <Avatar />}
+                {!isUser && <BotAvatar />}
                 <div className="flex flex-col gap-2 max-w-[82%]">
                   <div
                     className="text-[13.5px] leading-relaxed px-3.5 py-2.5 whitespace-pre-wrap"
@@ -211,7 +219,7 @@ export default function Chat() {
 
           {waitingFirstChunk && (
             <div className="flex gap-2.5 items-center">
-              <Avatar />
+              <BotAvatar />
               <div
                 className="px-3.5 py-3 flex gap-1.5"
                 style={{ background: 'var(--panel-2)', borderRadius: '14px', borderTopLeftRadius: '4px' }}

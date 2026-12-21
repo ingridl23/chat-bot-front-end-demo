@@ -1,6 +1,8 @@
 import { NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { useEffect, useRef, useState, useCallback } from 'react'
 import ThemeToggle from './ThemeToggle'
+import BrandMark from './BrandMark'
+import OrganizationBranding from './OrganizationBranding'
 import { useAuth } from '../context/AuthContext'
 import { IconHome, IconDoc, IconChat, IconUser, IconBuilding, IconLogout, IconClock, IconMenu, IconX } from './icons'
 
@@ -15,6 +17,7 @@ export default function Layout({ children }) {
   const navigate = useNavigate()
   const location = useLocation()
   const { isAdmin, isStaff, user, logout: authLogout } = useAuth()
+  const orgName = user?.organization?.name ?? user?.organizationName
   const [showWarning, setShowWarning] = useState(false)
   const [countdown, setCountdown] = useState(WARNING_SECS)
   const [navOpen, setNavOpen] = useState(false)
@@ -78,21 +81,22 @@ export default function Layout({ children }) {
 
   return (
     <div className="flex min-h-screen bg-[var(--bg)]">
+      <OrganizationBranding />
       {/* Topbar solo en móvil/tablet */}
       <div className="lg:hidden fixed top-0 inset-x-0 z-30 flex items-center justify-between px-4 py-3 bg-[var(--panel)] border-b border-[var(--border)]">
-        <div className="flex items-center gap-2.5">
-          <div
-            className="w-8 h-8 rounded-[9px] flex items-center justify-center font-bold text-[14px]"
-            style={{ background: 'var(--accent)', color: 'var(--accent-text)' }}
-          >
-            C
+        <div className="flex items-center gap-2.5 min-w-0">
+          <BrandMark size={32} />
+          <div className="min-w-0">
+            <div className="text-[15px] font-bold text-[var(--text)] leading-none">ChatBot</div>
+            {orgName && (
+              <div className="text-[11.5px] text-[var(--muted)] mt-0.5 truncate" title={orgName}>{orgName}</div>
+            )}
           </div>
-          <div className="text-[15px] font-bold text-[var(--text)] leading-none">ChatBot</div>
         </div>
         <button
           onClick={() => setNavOpen(true)}
           aria-label="Abrir menú"
-          className="w-9 h-9 rounded-[9px] flex items-center justify-center text-[var(--text-2)] hover:bg-[var(--panel-2)] transition"
+          className="shrink-0 w-9 h-9 rounded-[9px] flex items-center justify-center text-[var(--text-2)] hover:bg-[var(--panel-2)] transition"
         >
           <IconMenu />
         </button>
@@ -114,16 +118,18 @@ export default function Layout({ children }) {
         }
       >
         <div className="flex items-center justify-between px-2 pt-1 pb-4">
-          <div className="flex items-center gap-2.5">
-            <div
-              className="w-[34px] h-[34px] rounded-[9px] flex items-center justify-center font-bold text-[15px]"
-              style={{ background: 'var(--accent)', color: 'var(--accent-text)' }}
-            >
-              C
-            </div>
-            <div>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BrandMark size={34} />
+            <div className="min-w-0">
               <div className="text-[15px] font-bold text-[var(--text)] leading-none whitespace-nowrap">ChatBot</div>
-              <div className="text-[11.5px] text-[var(--muted)] mt-0.5 whitespace-nowrap h-[14px] leading-[14px]">{user?.organization?.name ?? user?.organizationName}</div>
+              {/* Hasta dos líneas: un nombre largo (p. ej. "Cooperativa de Servicios Públicos") no se sale
+                  del ancho de la barra; si no entra, se corta con "..." y se ve completo al pasar el mouse. */}
+              <div
+                className="text-[11.5px] text-[var(--muted)] mt-0.5 leading-[14px] line-clamp-2 break-words"
+                title={orgName ?? undefined}
+              >
+                {orgName}
+              </div>
             </div>
           </div>
           <button
