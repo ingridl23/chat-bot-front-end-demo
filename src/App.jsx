@@ -8,6 +8,7 @@ import Documents from './pages/Documents'
 import Chat from './pages/Chat'
 import Profile from './pages/Profile'
 import Company from './pages/Company'
+import ServerWakeBanner from './components/ServerWakeBanner'
 import './index.css'
 
 const queryClient = new QueryClient()
@@ -28,6 +29,7 @@ export default function App() {
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
+          <ServerWakeBanner />
           <BrowserRouter>
             <Routes>
               <Route path="/login" element={<Login />} />

@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { translateErrorBody } from './errorMessages'
+import { trackRequest } from './serverWake'
 
 const api = axios.create({
     baseURL: import.meta.env.VITE_API_URL,
@@ -8,12 +9,20 @@ const api = axios.create({
 api.interceptors.request.use((config) => {
     const token = localStorage.getItem('token')
     if (token) config.headers.Authorization = `Bearer ${token}`
+    // Aviso de "servidor iniciando" si el pedido tarda (serverWake.js). Los pedidos que
+    // tardan por naturaleza (subir y procesar un PDF, reindexar, probar un proveedor)
+    // se marcan con skipWakeNotice para no mostrarlo cuando el servidor ya está despierto.
+    if (!config.skipWakeNotice) config.wakeDone = trackRequest()
     return config
 })
 
 api.interceptors.response.use(
-    (response) => response,
+    (response) => {
+        response.config.wakeDone?.()
+        return response
+    },
     (error) => {
+        error.config?.wakeDone?.()
         if (error.response?.status === 401) {
             localStorage.removeItem('token')
             window.location.href = '/login'
@@ -60,7 +69,7 @@ export const login = (userName, password) =>
     api.post('/auth/login', { userName, password })
 
 export const uploadDocument = (formData) =>
-    api.post('/documents/upload', formData)
+    api.post('/documents/upload', formData, { skipWakeNotice: true })
 
 export const getDocuments = () =>
     api.get('/documents')
@@ -83,6 +92,7 @@ export const getVectorIndexStatus = (organizationId) =>
 export const reindexVectors = (organizationId) =>
     api.post('/documents/reindex-vectors', null, {
         timeout: 10 * 60 * 1000,
+        skipWakeNotice: true,
         ...(organizationId ? { params: { organizationId } } : {}),
     })
 
@@ -111,17 +121,25 @@ export const askChat = (question, conversationId) =>
 //   - stream cortado sin done ni error (red, servidor caído): err.stream = { code: 'DISCONNECTED' }.
 export async function askChatStream(question, conversationId, { onDelta, onReplace } = {}) {
     const token = localStorage.getItem('token')
-    const res = await fetch(`${import.meta.env.VITE_API_URL}/chat/ask/stream`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            // application/json además de text/event-stream: si el backend responde un error,
-            // lo manda como JSON (GlobalExceptionHandler) y tiene que ser aceptable.
-            Accept: 'text/event-stream, application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ question, conversationId }),
-    })
+    // El aviso de "servidor iniciando" cubre solo la espera hasta que llegan los headers:
+    // después la respuesta va saliendo de a partes.
+    const wakeDone = trackRequest()
+    let res
+    try {
+        res = await fetch(`${import.meta.env.VITE_API_URL}/chat/ask/stream`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                // application/json además de text/event-stream: si el backend responde un error,
+                // lo manda como JSON (GlobalExceptionHandler) y tiene que ser aceptable.
+                Accept: 'text/event-stream, application/json',
+                ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            body: JSON.stringify({ question, conversationId }),
+        })
+    } finally {
+        wakeDone()
+    }
 
     if (!res.ok) {
         if (res.status === 401) {
@@ -333,10 +351,10 @@ export const deleteLlmProvider = (id) =>
 
 // Prueba una configuración sin guardarla (la key se usa solo para esta llamada).
 export const testLlmProvider = (data) =>
-    api.post('/llm-providers/test', data)
+    api.post('/llm-providers/test', data, { skipWakeNotice: true })
 
 export const testSavedLlmProvider = (id) =>
-    api.post(`/llm-providers/${id}/test`)
+    api.post(`/llm-providers/${id}/test`, null, { skipWakeNotice: true })
 
 export const getGuardrailSettings = () =>
     api.get('/llm-providers/guardrails')
