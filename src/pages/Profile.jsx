@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import Layout from '../components/Layout'
 import { useAuth } from '../context/AuthContext'
 import { updateCurrentUser, updateCurrentUserPassword, getErrorMessage } from '../services/api'
+import { roleLabels } from '../utils/roles'
 
 const field =
   'w-full rounded-[10px] px-3.5 py-2.5 text-sm outline-none border transition ' +
@@ -69,7 +70,7 @@ export default function Profile() {
             <dd className="text-[var(--text)] font-medium">{user?.area?.name ?? user?.areaName ?? '—'}</dd>
             <dt className="text-[var(--muted)]">Rol</dt>
             <dd className="text-[var(--text)] font-medium">
-              {(user?.roles || []).map((r) => (typeof r === 'object' ? r.name : r)).join(', ') || '—'}
+              {roleLabels(user?.roles) || '—'}
             </dd>
             <dt className="text-[var(--muted)]">Estado</dt>
             <dd className="text-[var(--text)] font-medium">{user?.enabled ? 'Activo' : 'Inactivo'}</dd>

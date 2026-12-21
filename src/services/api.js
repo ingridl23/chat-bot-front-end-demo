@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { translateErrorBody } from './errorMessages'
 
 const api = axios.create({
     baseURL: import.meta.env.VITE_API_URL,
@@ -21,15 +22,38 @@ api.interceptors.response.use(
     }
 )
 
-// Mensaje de error legible a partir de una respuesta de axios.
-// 403 se traduce a un mensaje de permisos por defecto para no dejar la UI en silencio.
-export const getErrorMessage = (err, fallback = 'Error desconocido') => {
+// Mensajes por código HTTP cuando la respuesta no trae uno propio.
+const STATUS_MESSAGES = {
+    400: 'La solicitud no es válida.',
+    401: 'Tu sesión expiró. Volvé a iniciar sesión.',
+    403: 'No tenés permisos para realizar esta acción.',
+    404: 'No se encontró lo que buscabas.',
+    409: 'Ya existe un registro con esos datos.',
+    413: 'El archivo supera el tamaño máximo permitido.',
+    503: 'El servicio no está disponible en este momento. Intentá de nuevo en unos minutos.',
+}
+
+// Mensaje de error legible, en español, a partir de un error de axios (o de askChatStream,
+// que arma la misma forma). Los mensajes del backend llegan en inglés y se traducen en
+// errorMessages.js.
+export const getErrorMessage = (err, fallback = 'Ocurrió un error inesperado. Intentá de nuevo.') => {
     const status = err?.response?.status
-    // El GlobalExceptionHandler del backend responde { status, error, timestamp }; se
+    // El GlobalExceptionHandler del backend responde { status, error, detail, errors? }; se
     // acepta también "message" por si algún endpoint usa el formato por defecto de Spring.
-    const serverMsg = err?.response?.data?.error || err?.response?.data?.message
-    if (status === 403) return serverMsg || 'No tenés permisos para realizar esta acción.'
-    return serverMsg || (status ? `Error ${status}` : err?.message) || fallback
+    const serverMsg = translateErrorBody(err?.response?.data)
+    if (serverMsg) return serverMsg
+    if (status) {
+        return STATUS_MESSAGES[status]
+            ?? (status >= 500 ? 'Ocurrió un error en el servidor. Intentá de nuevo más tarde.' : `Error ${status}`)
+    }
+    // Sin respuesta: el servidor no contestó (caído, sin red o tardó demasiado).
+    if (err?.code === 'ECONNABORTED' || err?.code === 'ETIMEDOUT') {
+        return 'El servidor tardó demasiado en responder. Intentá de nuevo.'
+    }
+    if (err?.request || err?.message === 'Network Error' || err?.message === 'Failed to fetch') {
+        return 'No se pudo conectar con el servidor. Revisá tu conexión e intentá de nuevo.'
+    }
+    return err?.message || fallback
 }
 
 export const login = (userName, password) =>
@@ -48,18 +72,44 @@ export const getDocumentsByOrganization = (organizationId) =>
 export const deleteDocument = (id) =>
     api.delete(`/documents/${id}`)
 
+// --- Índice semántico (solo SUPER_ADMIN) ---
+// Sin organizationId: la organización propia; con organizationId, la indicada.
+// { retrievalMode: 'KEYWORD' | 'VECTOR', chunks, indexedChunks, needsReindex }
+export const getVectorIndexStatus = (organizationId) =>
+    api.get('/documents/vector-index-status', organizationId ? { params: { organizationId } } : undefined)
+
+// Regenera los embeddings desde los chunks guardados: { indexedChunks }. 409 en modo KEYWORD.
+// Es sincrónico (una llamada al proveedor de embeddings por documento), así que puede tardar.
+export const reindexVectors = (organizationId) =>
+    api.post('/documents/reindex-vectors', null, {
+        timeout: 10 * 60 * 1000,
+        ...(organizationId ? { params: { organizationId } } : {}),
+    })
+
 // El backend exige conversationId (400 si falta) y que la conversación sea del usuario
 // logueado (403 si no). La organización y el área los toma del token, no del body.
 export const askChat = (question, conversationId) =>
     api.post('/chat/ask', { question, conversationId })
 
 // Versión por streaming (SSE sobre POST). axios no expone el stream en el navegador, así
-// que se usa fetch y se parsean los eventos a mano. Llama a onChunk con cada fragmento a
-// medida que llega y devuelve la respuesta completa.
-// Los errores previos al stream (400, 403, ...) se lanzan con la misma forma que los de
-// axios (err.response.status / err.response.data) para que getErrorMessage y el reintento
-// ante 403 funcionen igual.
-export async function askChatStream(question, conversationId, onChunk) {
+// que se usa fetch y se parsean los eventos a mano.
+//
+// El backend (ChatStreamEvent) manda eventos con tipo: "event: <tipo>" y en "data:" un JSON.
+// Secuencia normal: meta -> delta (uno o más) -> done. Variantes:
+//   - replace: la moderación rechazó la respuesta ya mostrada; hay que reemplazarla entera
+//     por data.text (llega antes de done).
+//   - error: falló con el stream ya abierto (status 200); reemplaza a done y cierra el stream.
+//     data = { code, message, partial }, message ya es apto para el usuario.
+//
+// handlers: { onDelta(text), onReplace(text) }. Devuelve { conversationId, text, provider, model }
+// con el texto final (el de replace si hubo uno).
+// Errores:
+//   - previos al stream (400, 403, ...): se lanzan con la misma forma que los de axios
+//     (err.response.status / err.response.data) para que getErrorMessage y el reintento ante
+//     403 funcionen igual.
+//   - evento error: Error con err.message = mensaje del backend y err.stream = { code, partial }.
+//   - stream cortado sin done ni error (red, servidor caído): err.stream = { code: 'DISCONNECTED' }.
+export async function askChatStream(question, conversationId, { onDelta, onReplace } = {}) {
     const token = localStorage.getItem('token')
     const res = await fetch(`${import.meta.env.VITE_API_URL}/chat/ask/stream`, {
         method: 'POST',
@@ -88,32 +138,83 @@ export async function askChatStream(question, conversationId, onChunk) {
     const reader = res.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''
-    let full = ''
+    let text = ''
+    let result = null
 
-    // Spring escribe cada fragmento como "data:<texto>" (sin espacio tras los dos puntos) y
-    // parte en varias líneas "data:" los fragmentos que traen saltos de línea. Por eso no se
-    // recorta el espacio inicial (sería parte del texto) y las líneas se unen con "\n".
-    const handleEvent = (raw) => {
-        const dataLines = raw.split(/\r?\n/).filter((l) => l.startsWith('data:')).map((l) => l.slice(5))
-        if (dataLines.length === 0) return
-        const chunk = dataLines.join('\n')
-        full += chunk
-        onChunk(chunk)
+    const streamError = (message, code, partial) => {
+        const err = new Error(message)
+        err.stream = { code, partial }
+        return err
     }
 
-    for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        let sep
-        while ((sep = /\r?\n\r?\n/.exec(buffer)) !== null) {
-            handleEvent(buffer.slice(0, sep.index))
-            buffer = buffer.slice(sep.index + sep[0].length)
+    // Un bloque SSE: líneas "event:<tipo>" y "data:<json>" (Spring no deja espacio después de
+    // los dos puntos; se tolera por si acaso). El texto viaja dentro del JSON, así que los
+    // espacios y saltos de línea de cada fragmento se conservan sin tratamiento especial.
+    const handleEvent = (raw) => {
+        let type = 'message'
+        const dataLines = []
+        for (const line of raw.split(/\r?\n/)) {
+            if (line.startsWith('event:')) type = line.slice(6).trim()
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5))
+        }
+        if (dataLines.length === 0) return
+        let data
+        try {
+            data = JSON.parse(dataLines.join('\n'))
+        } catch {
+            return // bloque que no es de ChatStreamEvent: se ignora
+        }
+        switch (type) {
+            case 'delta':
+                text += data.text ?? ''
+                onDelta?.(data.text ?? '')
+                break
+            case 'replace':
+                text = data.text ?? ''
+                onReplace?.(text)
+                break
+            case 'done':
+                result = { conversationId: data.conversationId, text, provider: data.provider, model: data.model }
+                break
+            case 'error':
+                throw streamError(data.message || 'Ocurrió un error al generar la respuesta.', data.code, !!data.partial)
+            default:
+                break // meta y tipos futuros: no cambian el texto
         }
     }
-    buffer += decoder.decode()
-    if (buffer.trim()) handleEvent(buffer)
-    return full
+
+    try {
+        for (;;) {
+            const { done, value } = await reader.read()
+            if (done) break
+            buffer += decoder.decode(value, { stream: true })
+            let sep
+            while ((sep = /\r?\n\r?\n/.exec(buffer)) !== null) {
+                handleEvent(buffer.slice(0, sep.index))
+                buffer = buffer.slice(sep.index + sep[0].length)
+            }
+        }
+        buffer += decoder.decode()
+        if (buffer.trim()) handleEvent(buffer)
+    } catch (err) {
+        reader.cancel().catch(() => {})
+        if (err.stream) throw err
+        // Si ya llegó done la respuesta está completa y guardada: un corte justo después (el
+        // servidor cerrando la conexión de forma abrupta) no la invalida.
+        if (result) {
+            console.warn('Stream del chat cerrado con error después de done:', err)
+            return result
+        }
+        // Falla de red mientras se leía. Se deja la causa en la consola para diagnosticar.
+        console.error('Stream del chat cortado antes de done:', err)
+        throw streamError('Se perdió la conexión con el servidor.', 'DISCONNECTED', text.length > 0)
+    }
+
+    if (!result) {
+        console.error('Stream del chat terminado sin evento done ni error')
+        throw streamError('La respuesta se interrumpió.', 'DISCONNECTED', text.length > 0)
+    }
+    return result
 }
 
 // --- Conversaciones ---
@@ -145,6 +246,24 @@ export const getOrganization = (id) =>
 
 export const updateOrganization = (id, data) =>
     api.put(`/organizations/${id}`, data)
+
+// Logo y favicon se suben como archivo (solo SUPER_ADMIN). El backend acepta PNG, JPG y WebP
+// (y además ICO, válido para los dos) de hasta 2 MB, verifica el contenido real y los sirve en
+// GET /organizations/{id}/logo|favicon (públicos). Devuelve la organización actualizada.
+const uploadBrandingImage = (id, kind, file) => {
+    const form = new FormData()
+    form.append('file', file)
+    return api.post(`/organizations/${id}/${kind}`, form)
+}
+export const uploadOrganizationLogo = (id, file) => uploadBrandingImage(id, 'logo', file)
+export const uploadOrganizationFavicon = (id, file) => uploadBrandingImage(id, 'favicon', file)
+// Ícono del bot: la imagen que el chat muestra junto a cada respuesta.
+export const uploadOrganizationAvatar = (id, file) => uploadBrandingImage(id, 'avatar', file)
+
+// URL para mostrar una imagen de marca. El backend guarda la ruta relativa a la API
+// ("/organizations/1/logo"); una URL absoluta (datos viejos de la demo) se usa tal cual.
+export const brandingImageUrl = (path) =>
+    !path ? null : /^https?:\/\//i.test(path) ? path : `${import.meta.env.VITE_API_URL}${path}`
 
 // --- Configuración de IA de la organización (y, opcionalmente, por área) ---
 // Si se pasa areaId, trae la config activa de esa área con fallback automático (del backend)
@@ -197,5 +316,32 @@ export const createArea = (data) =>
 
 export const updateArea = (id, data) =>
     api.put(`/areas/${id}`, data)
+
+// Proveedores de IA y guardrails (solo SUPER_ADMIN). Globales: no llevan organizationId.
+export const getLlmProviders = () =>
+    api.get('/llm-providers')
+
+export const createLlmProvider = (data) =>
+    api.post('/llm-providers', data)
+
+export const updateLlmProvider = (id, data) =>
+    api.put(`/llm-providers/${id}`, data)
+
+// Borra la fila del panel: el proveedor vuelve a la configuración del servidor.
+export const deleteLlmProvider = (id) =>
+    api.delete(`/llm-providers/${id}`)
+
+// Prueba una configuración sin guardarla (la key se usa solo para esta llamada).
+export const testLlmProvider = (data) =>
+    api.post('/llm-providers/test', data)
+
+export const testSavedLlmProvider = (id) =>
+    api.post(`/llm-providers/${id}/test`)
+
+export const getGuardrailSettings = () =>
+    api.get('/llm-providers/guardrails')
+
+export const updateGuardrailSettings = (data) =>
+    api.put('/llm-providers/guardrails', data)
 
 export default api
