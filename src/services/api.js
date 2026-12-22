@@ -362,4 +362,81 @@ export const getGuardrailSettings = () =>
 export const updateGuardrailSettings = (data) =>
     api.put('/llm-providers/guardrails', data)
 
+// --- Panel de plataforma (/api/platform, solo SUPER_ADMIN) ---
+// Filtros comunes (todos opcionales): organizationId, areaId, userId y el período: days (últimos
+// N días contando hoy) o from/to (yyyy-MM-dd, inclusive), nunca los dos. Sin organizationId
+// abarca todas las organizaciones.
+
+// Usuarios de una organización (para el filtro por usuario). Sin organizationId, la propia.
+export const getUsersByOrganization = (organizationId) =>
+    api.get('/users', organizationId ? { params: { organizationId } } : undefined)
+
+// Totales actuales (sin período): solo usa organizationId, areaId y userId.
+export const getPlatformSummary = (params) =>
+    api.get('/platform/stats/summary', { params })
+
+export const getPlatformConversations = (params) =>
+    api.get('/platform/stats/conversations', { params })
+
+export const getPlatformTokens = (params) =>
+    api.get('/platform/stats/tokens', { params })
+
+// outcome (opcional): NO_CONTEXT, BLOCKED, MODERATED o ERROR. limit: 1 a 500.
+export const getPlatformUnanswered = (params) =>
+    api.get('/platform/stats/unanswered', { params })
+
+export const getPlatformAreas = (params) =>
+    api.get('/platform/stats/areas', { params })
+
+export const getPlatformUsers = (params) =>
+    api.get('/platform/stats/users', { params })
+
+// exact=true cuenta las filas con count(*): exacto pero más lento.
+export const getPlatformDatabase = (exact = false) =>
+    api.get('/platform/stats/database', { params: { exact } })
+
+export const getMaintenanceStatus = () =>
+    api.get('/platform/maintenance/status')
+
+export const getMaintenanceRuns = (limit = 20) =>
+    api.get('/platform/maintenance/runs', { params: { limit } })
+
+// Lanza el mantenimiento en segundo plano (202). 409 si ya hay uno en curso.
+export const runMaintenance = () =>
+    api.post('/platform/maintenance/run')
+
+// Descarga un CSV de /platform/export/<kind> (conversations, messages, faqs, daily-metrics,
+// areas, users). Se pide con axios (lleva el token) como blob y se guarda con un link
+// temporal. El nombre del archivo se arma acá: leer Content-Disposition por CORS exigiría
+// exponer el header en el backend.
+//
+// Si el backend rechaza los filtros responde JSON (400/404): con responseType 'blob' llega
+// como Blob, así que se convierte a objeto para que getErrorMessage lo traduzca.
+export async function downloadPlatformCsv(kind, params, fileName) {
+    let res
+    try {
+        res = await api.get(`/platform/export/${kind}`, {
+            params,
+            responseType: 'blob',
+            skipWakeNotice: true,
+            timeout: 10 * 60 * 1000,
+        })
+    } catch (err) {
+        const blob = err?.response?.data
+        if (blob instanceof Blob) {
+            try { err.response.data = JSON.parse(await blob.text()) } catch { /* no era JSON */ }
+        }
+        throw err
+    }
+    const url = URL.createObjectURL(res.data)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = fileName
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    // Se libera después: algunos navegadores todavía están leyendo el blob tras el click.
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
+}
+
 export default api

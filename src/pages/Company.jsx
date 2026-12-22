@@ -83,7 +83,9 @@ export default function Company() {
               className="px-3.5 py-1.5 rounded-lg text-[12.5px] font-semibold cursor-pointer transition whitespace-nowrap"
               style={
                 activeTab === t.id
-                  ? { background: 'var(--tg-light-bg)', color: 'var(--tg-light-fg)', boxShadow: 'var(--tg-light-sh)' }
+                  ? // --panel/--text y no los tokens --tg-light-* del ThemeToggle: esos son
+                    // transparentes en modo oscuro y la pestaña activa no se distinguía.
+                    { background: 'var(--panel)', color: 'var(--text)', boxShadow: 'var(--shadow-sm)' }
                   : { color: 'var(--muted)' }
               }
             >
