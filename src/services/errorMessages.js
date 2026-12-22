@@ -44,6 +44,13 @@ const EXACT = {
   'Semantic retrieval is disabled (app.rag.retrieval-mode=KEYWORD)':
     'La búsqueda semántica está desactivada en el servidor (modo KEYWORD).',
 
+  // Panel de plataforma (estadísticas, exportación y mantenimiento)
+  'Use either days or from/to, not both': 'Elegí un período predefinido o un rango de fechas, no los dos.',
+  'from must be on or before to': 'La fecha "desde" tiene que ser anterior o igual a la fecha "hasta".',
+  'The area does not belong to the organization': 'El área elegida no pertenece a la organización.',
+  'The user does not belong to the organization': 'El usuario elegido no pertenece a la organización.',
+  'A maintenance run is already in progress': 'Ya hay un mantenimiento en curso. Esperá a que termine.',
+
   // Contraseña, Google y verificación en dos pasos
   'Invalid or expired reset token': 'El enlace para restablecer la contraseña no es válido o venció.',
   'Reset token has expired': 'El enlace para restablecer la contraseña venció.',
@@ -77,6 +84,8 @@ const PREFIXES = [
   [/^Request method .* not supported/i, () => 'Operación no permitida.'],
   [/^Content-Type .* not supported/i, () => 'Formato de envío no admitido.'],
   [/^Required (request|part|parameter)/i, () => 'Faltan datos en la solicitud.'],
+  [/^The period cannot be longer than (\d+) days$/i, (m) => `El período no puede superar los ${m[1]} días.`],
+  [/^days must be between 1 and (\d+)$/i, (m) => `El período tiene que ser de 1 a ${m[1]} días.`],
 ]
 
 // "<Recurso> not found" (con o sin ": <id>").
@@ -91,6 +100,7 @@ const RESOURCES = {
   integration: 'la integración',
   'integration type': 'el tipo de integración',
   message: 'el mensaje',
+  'maintenance run': 'la corrida de mantenimiento',
   organization: 'la organización',
   permission: 'el permiso',
   role: 'el rol',

@@ -109,3 +109,17 @@ export const IconBuilding = ({ size = 18, ...p }) => (
     <path d="M8 8h.01M8 12h.01M8 16h.01M18 14h.01M18 17h.01" />
   </svg>
 )
+
+export const IconChart = ({ size = 18, ...p }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" {...base} {...p}>
+    <path d="M4 20h16" />
+    <path d="M7 16v-5M12 16V6M17 16v-8" />
+  </svg>
+)
+
+export const IconDownload = ({ size = 15, ...p }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" {...base} {...p}>
+    <path d="M12 4v12M7 11l5 5 5-5" />
+    <path d="M5 20h14" />
+  </svg>
+)

@@ -8,6 +8,7 @@ import Documents from './pages/Documents'
 import Chat from './pages/Chat'
 import Profile from './pages/Profile'
 import Company from './pages/Company'
+import Platform from './pages/Platform'
 import ServerWakeBanner from './components/ServerWakeBanner'
 import './index.css'
 
@@ -22,6 +23,13 @@ const StaffRoute = ({ children }) => {
   const { isStaff, isLoading } = useAuth()
   if (isLoading) return null
   return isStaff ? children : <Navigate to="/dashboard" replace />
+}
+
+// Panel de plataforma: el backend exige SUPER_ADMIN en /api/platform/**.
+const SuperAdminRoute = ({ children }) => {
+  const { isSuperAdmin, isLoading } = useAuth()
+  if (isLoading) return null
+  return isSuperAdmin ? children : <Navigate to="/dashboard" replace />
 }
 
 export default function App() {
@@ -40,6 +48,7 @@ export default function App() {
               <Route path="/chat" element={<PrivateRoute><Chat /></PrivateRoute>} />
               <Route path="/profile" element={<PrivateRoute><Profile /></PrivateRoute>} />
               <Route path="/company" element={<PrivateRoute><StaffRoute><Company /></StaffRoute></PrivateRoute>} />
+              <Route path="/platform" element={<PrivateRoute><SuperAdminRoute><Platform /></SuperAdminRoute></PrivateRoute>} />
               <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Routes>
           </BrowserRouter>

@@ -4,7 +4,7 @@ import ThemeToggle from './ThemeToggle'
 import BrandMark from './BrandMark'
 import OrganizationBranding from './OrganizationBranding'
 import { useAuth } from '../context/AuthContext'
-import { IconHome, IconDoc, IconChat, IconUser, IconBuilding, IconLogout, IconClock, IconMenu, IconX } from './icons'
+import { IconHome, IconDoc, IconChat, IconUser, IconBuilding, IconLogout, IconClock, IconMenu, IconX, IconChart } from './icons'
 
 const INACTIVITY_MS = 10 * 60 * 1000
 const WARNING_SECS = 60
@@ -16,7 +16,7 @@ const profileItem = { to: '/profile', label: 'Mi perfil', Icon: IconUser }
 export default function Layout({ children }) {
   const navigate = useNavigate()
   const location = useLocation()
-  const { isAdmin, isStaff, user, logout: authLogout } = useAuth()
+  const { isAdmin, isStaff, isSuperAdmin, user, logout: authLogout } = useAuth()
   const orgName = user?.organization?.name ?? user?.organizationName
   const [showWarning, setShowWarning] = useState(false)
   const [countdown, setCountdown] = useState(WARNING_SECS)
@@ -148,6 +148,8 @@ export default function Layout({ children }) {
             chatItem,
             profileItem,
             ...(isStaff ? [{ to: '/company', label: isAdmin ? 'Empresa' : 'Mi área', Icon: IconBuilding }] : []),
+            // Estadísticas, exportaciones y mantenimiento de toda la plataforma: solo Sistemas.
+            ...(isSuperAdmin ? [{ to: '/platform', label: 'Plataforma', Icon: IconChart }] : []),
           ].map(({ to, label, Icon }) => (
             <NavLink key={to} to={to} className={navClass}>
               <Icon /> {label}
