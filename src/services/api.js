@@ -23,7 +23,9 @@ api.interceptors.response.use(
     },
     (error) => {
         error.config?.wakeDone?.()
-        if (error.response?.status === 401) {
+        // skipAuthRedirect: pedidos donde un 401 es "contraseña incorrecta" y no una sesión vencida.
+        // Sin esto el login recargaba la página y se perdía el mensaje de error.
+        if (error.response?.status === 401 && !error.config?.skipAuthRedirect) {
             localStorage.removeItem('token')
             window.location.href = '/login'
         }
@@ -39,6 +41,7 @@ const STATUS_MESSAGES = {
     404: 'No se encontró lo que buscabas.',
     409: 'Ya existe un registro con esos datos.',
     413: 'El archivo supera el tamaño máximo permitido.',
+    429: 'Demasiados intentos. Esperá un minuto y probá de nuevo.',
     503: 'El servicio no está disponible en este momento. Intentá de nuevo en unos minutos.',
 }
 
@@ -65,8 +68,41 @@ export const getErrorMessage = (err, fallback = 'Ocurrió un error inesperado. I
     return err?.message || fallback
 }
 
+// --- Acceso ---
+// login y loginWithGoogle responden { token }, o { requiresTwoFactor: true, tempToken } si el
+// usuario tiene la verificación en dos pasos activa; en ese caso el token lo da verifyTwoFactor.
+const publicAuth = { skipAuthRedirect: true }
+
 export const login = (userName, password) =>
-    api.post('/auth/login', { userName, password })
+    api.post('/auth/login', { userName, password }, publicAuth)
+
+// idToken: el "credential" que entrega el botón de Google.
+export const loginWithGoogle = (idToken) =>
+    api.post('/auth/google', { idToken }, publicAuth)
+
+export const verifyTwoFactor = (tempToken, code) =>
+    api.post('/auth/verify-2fa', { tempToken, code }, publicAuth)
+
+// Responde 200 exista o no el email (el backend no revela quién tiene cuenta).
+export const requestPasswordReset = (email) =>
+    api.post('/auth/forgot-password', { email }, publicAuth)
+
+export const resetPassword = (token, newPassword) =>
+    api.post('/auth/reset-password', { token, newPassword }, publicAuth)
+
+// --- Verificación en dos pasos del usuario logueado ---
+export const getTwoFactorStatus = () =>
+    api.get('/2fa/status')
+
+// Genera una clave nueva: { secret, qrCodeUri }. No se activa hasta confirmar con un código.
+export const setupTwoFactor = () =>
+    api.post('/2fa/setup')
+
+export const confirmTwoFactor = (code) =>
+    api.post('/2fa/confirm', { code })
+
+export const disableTwoFactor = (code) =>
+    api.post('/2fa/disable', { code })
 
 export const uploadDocument = (formData) =>
     api.post('/documents/upload', formData, { skipWakeNotice: true })
@@ -251,8 +287,9 @@ export const getCurrentUser = () =>
 export const updateCurrentUser = (data) =>
     api.put('/users/me', data)
 
+// 401 también si la contraseña actual es incorrecta: no tiene que cerrar la sesión.
 export const updateCurrentUserPassword = (data) =>
-    api.put('/users/me/password', data)
+    api.put('/users/me/password', data, { skipAuthRedirect: true })
 
 // --- Organización (branding del chatbot) ---
 // SUPER_ADMIN: todas las organizaciones; resto: solo la propia.

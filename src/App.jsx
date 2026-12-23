@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ThemeProvider } from './context/ThemeContext'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import Login from './pages/Login'
+import ForgotPassword from './pages/ForgotPassword'
+import ResetPassword from './pages/ResetPassword'
 import Dashboard from './pages/Dashboard'
 import Documents from './pages/Documents'
 import Chat from './pages/Chat'
@@ -41,6 +43,9 @@ export default function App() {
           <BrowserRouter>
             <Routes>
               <Route path="/login" element={<Login />} />
+              <Route path="/forgot-password" element={<ForgotPassword />} />
+              {/* El mail de recuperación apunta acá (FRONTEND_URL del backend + ?token=...). */}
+              <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/dashboard" element={<PrivateRoute><Dashboard /></PrivateRoute>} />
               {/* Todos los roles leen documentos (el backend filtra por organización/área);
                   solo el SUPER_ADMIN ve las acciones de subir y borrar. */}
