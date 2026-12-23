@@ -27,6 +27,7 @@ const EXACT = {
   'areaId and at least one role (rolesId) are required': 'Elegí un área y al menos un rol.',
   'Area does not belong to the specified organization': 'El área elegida no pertenece a la organización.',
   "Area does not belong to the user's organization": 'El área elegida no pertenece a la organización.',
+  'You cannot change your own access': 'No podés deshabilitar tu propia cuenta.',
   'One or more areaIds not found': 'Una o más de las áreas elegidas no existen.',
 
   // Archivos (documentos e imágenes de marca)

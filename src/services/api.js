@@ -354,6 +354,11 @@ export const createUser = (data) =>
 export const updateUser = (id, data) =>
     api.put(`/users/${id}`, data)
 
+// Corta (false) o devuelve (true) el acceso de un integrante. SUPER_ADMIN a cualquiera;
+// AREA_ADMIN solo a los de su área con rol USER.
+export const setUserEnabled = (id, enabled) =>
+    api.patch(`/users/${id}/enabled`, { enabled })
+
 // --- Roles y áreas (para selects de administración) ---
 export const getRoles = () =>
     api.get('/roles')

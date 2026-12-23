@@ -18,6 +18,7 @@ import {
   getUsersByArea,
   createUser,
   updateUser,
+  setUserEnabled,
   getAreas,
   createArea,
   updateArea,
@@ -501,12 +502,23 @@ function ChatToneTab({ organizationId, isAdmin, fixedAreaId }) {
   )
 }
 
+// Misma regla que el backend (UserController.assertCanChangeEnabled): nadie se deshabilita a sí
+// mismo; el SUPER_ADMIN puede con cualquiera y el AREA_ADMIN con los de su área que son solo USER.
+function canChangeAccess(member, me, { isSuperAdmin, isAreaAdmin }) {
+  if (!me || member.id === me.id) return false
+  if (isSuperAdmin) return true
+  const roles = (member.roles || []).map((r) => String(r?.name ?? r).toUpperCase())
+  return isAreaAdmin && member.areaId === me.areaId && roles.every((r) => r === 'USER')
+}
+
 function MembersTab({ organizationId, isAdmin, isSuperAdmin, myAreaId }) {
+  const { user: me, isAreaAdmin } = useAuth()
   const queryClient = useQueryClient()
   const [selectedAreaId, setSelectedAreaId] = useState('')
   const [showCreate, setShowCreate] = useState(false)
   const [showCreateArea, setShowCreateArea] = useState(false)
   const [editingMember, setEditingMember] = useState(null)
+  const [accessMember, setAccessMember] = useState(null)
 
   const { data: areas = [] } = useQuery({
     queryKey: ['areas'],
@@ -631,6 +643,15 @@ function MembersTab({ organizationId, isAdmin, isSuperAdmin, myAreaId }) {
                         Editar
                       </button>
                     )}
+                    {canChangeAccess(member, me, { isSuperAdmin, isAreaAdmin }) && (
+                      <button
+                        type="button"
+                        onClick={() => setAccessMember(member)}
+                        className="text-[11.5px] font-semibold cursor-pointer transition text-[var(--muted)] hover:text-[var(--text)]"
+                      >
+                        {member.enabled ? 'Deshabilitar' : 'Habilitar'}
+                      </button>
+                    )}
                   </div>
                 </li>
               )
@@ -661,6 +682,17 @@ function MembersTab({ organizationId, isAdmin, isSuperAdmin, myAreaId }) {
         />
       )}
 
+      {accessMember && (
+        <MemberAccessModal
+          member={accessMember}
+          onClose={() => setAccessMember(null)}
+          onSaved={() => {
+            queryClient.invalidateQueries({ queryKey: ['members', organizationId] })
+            setAccessMember(null)
+          }}
+        />
+      )}
+
       {editingMember && (
         <EditUserModal
           member={editingMember}
@@ -672,6 +704,59 @@ function MembersTab({ organizationId, isAdmin, isSuperAdmin, myAreaId }) {
           }}
         />
       )}
+    </div>
+  )
+}
+
+function MemberAccessModal({ member, onClose, onSaved }) {
+  const disabling = !!member.enabled
+  const { mutate: save, isPending, error } = useMutation({
+    mutationFn: () => setUserEnabled(member.id, !disabling),
+    onSuccess: onSaved,
+  })
+
+  return (
+    <div className="fixed inset-0 flex items-center justify-center z-50 bg-black/50 backdrop-blur-[2px]">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="member-access-title"
+        className="rounded-[20px] p-5 sm:p-7 max-w-md w-[90%] mx-4 bg-[var(--panel)] border border-[var(--border-strong)]"
+        style={{ boxShadow: '0 30px 70px -20px rgba(0,0,0,0.5)' }}
+      >
+        <h2 id="member-access-title" className="text-lg font-bold text-[var(--text)] mb-3">
+          {disabling ? 'Deshabilitar' : 'Habilitar'} a {member.userName} {member.lastName}
+        </h2>
+        <p className="text-sm text-[var(--text-2)] leading-relaxed">
+          {disabling
+            ? 'Pierde el acceso de inmediato, aunque tenga la sesión abierta. Sus conversaciones se conservan y podés volver a habilitarlo cuando quieras.'
+            : 'Va a poder ingresar de nuevo con su cuenta de siempre.'}
+        </p>
+
+        {error && <p role="alert" className="text-sm mt-4" style={{ color: 'var(--danger)' }}>{getErrorMessage(error)}</p>}
+
+        <div className="flex gap-2.5 mt-6">
+          <button
+            type="button"
+            onClick={onClose}
+            autoFocus
+            className="flex-1 rounded-[10px] py-2.5 text-[13.5px] font-semibold cursor-pointer transition border border-[var(--border-strong)] text-[var(--text-2)] hover:bg-[var(--panel-2)]"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            onClick={() => save()}
+            disabled={isPending}
+            className="flex-1 rounded-[10px] py-2.5 text-[13.5px] font-semibold cursor-pointer transition hover:opacity-90 disabled:opacity-50"
+            style={disabling
+              ? { background: 'var(--danger-bg)', color: 'var(--danger)' }
+              : { background: 'var(--accent)', color: 'var(--accent-text)' }}
+          >
+            {isPending ? 'Guardando...' : disabling ? 'Deshabilitar' : 'Habilitar'}
+          </button>
+        </div>
+      </div>
     </div>
   )
 }
