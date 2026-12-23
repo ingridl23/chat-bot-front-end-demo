@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import Layout from '../components/Layout'
+import TwoFactorPanel from '../components/TwoFactorPanel'
 import { useAuth } from '../context/AuthContext'
 import { updateCurrentUser, updateCurrentUserPassword, getErrorMessage } from '../services/api'
 import { roleLabels } from '../utils/roles'
@@ -57,6 +58,7 @@ export default function Profile() {
 
         <PersonalDataForm user={user} />
         <PasswordForm />
+        <TwoFactorPanel />
 
         <div
           className="mt-[22px] rounded-[16px] p-4 sm:p-[22px] bg-[var(--panel)] border border-[var(--border-strong)]"
@@ -181,7 +183,9 @@ function PasswordForm() {
       setTimeout(() => setSaved(false), 2500)
     },
     onError: (err) => {
-      setError(getErrorMessage(err))
+      // El backend responde a una contraseña actual incorrecta igual que a un login fallido.
+      const wrongCurrent = err?.response?.data?.error === 'Invalid username or password'
+      setError(wrongCurrent ? 'La contraseña actual es incorrecta.' : getErrorMessage(err))
     },
   })
 

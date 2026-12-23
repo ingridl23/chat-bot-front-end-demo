@@ -27,6 +27,7 @@ const EXACT = {
   'areaId and at least one role (rolesId) are required': 'Elegí un área y al menos un rol.',
   'Area does not belong to the specified organization': 'El área elegida no pertenece a la organización.',
   "Area does not belong to the user's organization": 'El área elegida no pertenece a la organización.',
+  'You cannot change your own access': 'No podés deshabilitar tu propia cuenta.',
   'One or more areaIds not found': 'Una o más de las áreas elegidas no existen.',
 
   // Archivos (documentos e imágenes de marca)
@@ -65,6 +66,12 @@ const EXACT = {
   'Invalid Google token': 'No se pudo validar la cuenta de Google.',
   'Google ID token is required': 'No se pudo validar la cuenta de Google.',
   'Google account has no email': 'La cuenta de Google no tiene un email asociado.',
+  'Google account is not registered':
+    'Esa cuenta de Google no está registrada. Pedile a un administrador que te dé de alta con ese email.',
+  'Google account email is not verified': 'El email de la cuenta de Google no está verificado.',
+  'Too many login attempts. Try again later.': 'Demasiados intentos. Esperá un minuto y probá de nuevo.',
+  'Too many attempts. Try again later.': 'Demasiados intentos. Esperá un minuto y probá de nuevo.',
+  'Too many chat requests. Try again later.': 'Hiciste muchas preguntas seguidas. Esperá un minuto y probá de nuevo.',
 
   // Errores propios de Spring (pedido mal armado, ruta inexistente)
   'Failed to read request': 'La solicitud no es válida.',
